@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useMemo, useState } from 'react'
+import { type ChangeEvent, type FormEvent, type ReactNode, useMemo, useState } from 'react'
 import {
   BadgeDollarSign, Banknote, BarChart3, Bell, BookOpenCheck, Building2, CalendarDays,
   CheckCircle2, ChevronDown, CircleDollarSign, CreditCard, Download, FileSpreadsheet,
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { calculateVat, createJournal, dashboardTotals, isBalanced, number, summarizeMonth, toCsv, trialBalance, won } from './lib/accounting'
 import { useStore } from './store'
-import type { Client, Employee, InvoiceStatus, PayrollRun, TaxInvoice, Transaction, TransactionType } from './types'
+import type { AccountingState, Client, Employee, InvoiceStatus, PayrollRun, TaxInvoice, Transaction, TransactionType } from './types'
 
 type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'settings'
 
@@ -272,9 +272,29 @@ function Reports() {
 }
 
 function SettingsPage() {
-  const { state, dispatch } = useStore(); const [saved, setSaved] = useState(false)
+  const { state, dispatch } = useStore(); const [saved, setSaved] = useState(false); const [note, setNote] = useState('')
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const data = new FormData(event.currentTarget); dispatch({ type: 'UPDATE_COMPANY', payload: { name: String(data.get('name')), businessNumber: String(data.get('businessNumber')), representative: String(data.get('representative')), fiscalYear: Number(data.get('fiscalYear')) } }); setSaved(true); window.setTimeout(() => setSaved(false), 2000) }
-  return <div className="settings-grid"><Card><div className="section-head"><div><span className="eyebrow">COMPANY PROFILE</span><h3>사업자 정보</h3></div>{saved && <Badge tone="green">저장됨</Badge>}</div><form className="form-stack" onSubmit={submit}><div className="form-grid"><label className="span-2">회사명<input name="name" defaultValue={state.company.name} required /></label><label>사업자등록번호<input name="businessNumber" defaultValue={state.company.businessNumber} required /></label><label>대표자<input name="representative" defaultValue={state.company.representative} required /></label><label>회계연도<input type="number" name="fiscalYear" min="2000" max="2100" defaultValue={state.company.fiscalYear} required /></label></div><div className="form-actions"><button className="primary">변경사항 저장</button></div></form></Card><Card><div className="section-head"><div><span className="eyebrow">LOCAL DATA</span><h3>데이터 보관</h3></div></div><div className="data-summary"><div><FileSpreadsheet /><span><strong>{state.transactions.length}</strong> 거래</span></div><div><Users /><span><strong>{state.clients.length}</strong> 거래처</span></div><div><ReceiptText /><span><strong>{state.invoices.length}</strong> 계산서</span></div></div><div className="danger-zone"><strong>샘플 데이터로 초기화</strong><p>현재 브라우저에 저장된 변경사항이 모두 사라집니다.</p><button className="secondary danger-text" onClick={() => window.confirm('모든 변경사항을 지우고 샘플로 되돌릴까요?') && dispatch({ type: 'RESET' })}>데이터 초기화</button></div></Card></div>
+  function exportJson() { const blob = new Blob([JSON.stringify(state)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `jeongsan-on-${state.company.fiscalYear}.json`; a.click(); URL.revokeObjectURL(url) }
+  async function importJson(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]; event.target.value = ''
+    if (!file) return
+    try {
+      const parsed = JSON.parse(await file.text()) as Partial<AccountingState>
+      for (const key of ['company', 'transactions', 'clients', 'invoices', 'employees', 'payroll', 'closings'] as const) {
+        if (parsed[key] === undefined) throw new Error(`${key} 항목이 없습니다`)
+      }
+      if (!window.confirm(`${file.name}
+
+거래 ${parsed.transactions!.length}건 · 거래처 ${parsed.clients!.length}곳 · 계산서 ${parsed.invoices!.length}건을 불러옵니다.
+지금 저장된 내용은 대체됩니다. 계속할까요?`)) return
+      dispatch({ type: 'IMPORT_STATE', payload: parsed as AccountingState })
+      setNote(`${file.name} 불러오기 완료`)
+    } catch (error) {
+      setNote(`불러오기 실패 — ${error instanceof Error ? error.message : '형식을 확인하세요'}`)
+    }
+    window.setTimeout(() => setNote(''), 4000)
+  }
+  return <div className="settings-grid"><Card><div className="section-head"><div><span className="eyebrow">COMPANY PROFILE</span><h3>사업자 정보</h3></div>{saved && <Badge tone="green">저장됨</Badge>}</div><form className="form-stack" onSubmit={submit}><div className="form-grid"><label className="span-2">회사명<input name="name" defaultValue={state.company.name} required /></label><label>사업자등록번호<input name="businessNumber" defaultValue={state.company.businessNumber} required /></label><label>대표자<input name="representative" defaultValue={state.company.representative} required /></label><label>회계연도<input type="number" name="fiscalYear" min="2000" max="2100" defaultValue={state.company.fiscalYear} required /></label></div><div className="form-actions"><button className="primary">변경사항 저장</button></div></form></Card><Card><div className="section-head"><div><span className="eyebrow">LOCAL DATA</span><h3>데이터 보관</h3></div></div><div className="data-summary"><div><FileSpreadsheet /><span><strong>{state.transactions.length}</strong> 거래</span></div><div><Users /><span><strong>{state.clients.length}</strong> 거래처</span></div><div><ReceiptText /><span><strong>{state.invoices.length}</strong> 계산서</span></div></div><div className="danger-zone" style={{ borderColor: '#cbd5e1', background: '#f8fafc' }}><strong>데이터 가져오기 · 내보내기</strong><p>인비즈 경영관리에서 뽑은 JSON을 불러오거나, 지금 상태를 파일로 저장합니다.</p>{note && <p style={{ color: note.includes('실패') ? '#b91c1c' : '#047857', fontWeight: 600 }}>{note}</p>}<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><label className="secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 600 }}>JSON 가져오기<input type="file" accept="application/json,.json" onChange={importJson} style={{ display: 'none' }} /></label><button className="secondary" onClick={exportJson}>JSON 내보내기</button></div></div><div className="danger-zone"><strong>샘플 데이터로 초기화</strong><p>현재 브라우저에 저장된 변경사항이 모두 사라집니다.</p><button className="secondary danger-text" onClick={() => window.confirm('모든 변경사항을 지우고 샘플로 되돌릴까요?') && dispatch({ type: 'RESET' })}>데이터 초기화</button></div></Card></div>
 }
 
 function App() {

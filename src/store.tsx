@@ -15,6 +15,7 @@ type Action =
   | { type: 'ADD_CLOSING'; payload: Closing }
   | { type: 'REMOVE_CLOSING'; payload: string }
   | { type: 'UPDATE_COMPANY'; payload: Company }
+  | { type: 'IMPORT_STATE'; payload: AccountingState }
   | { type: 'RESET' }
 
 const STORAGE_KEY = 'jeongsan-on-state-v1'
@@ -32,6 +33,7 @@ function reducer(state: AccountingState, action: Action): AccountingState {
     case 'ADD_CLOSING': return { ...state, closings: [...state.closings.filter((item) => item.month !== action.payload.month), action.payload] }
     case 'REMOVE_CLOSING': return { ...state, closings: state.closings.filter((item) => item.month !== action.payload) }
     case 'UPDATE_COMPANY': return { ...state, company: action.payload }
+    case 'IMPORT_STATE': return action.payload
     case 'RESET': return structuredClone(sampleState)
   }
 }
