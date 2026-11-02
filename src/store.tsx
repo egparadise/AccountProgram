@@ -20,6 +20,23 @@ type Action =
 
 const STORAGE_KEY = 'jeongsan-on-state-v1'
 
+// 인비즈 경영관리에서 내보낸 회계 데이터. 로컬 서버가 이 경로로 내준다.
+// (파일이 없으면 서버는 index.html을 돌려주므로 Content-Type으로 걸러낸다)
+export const SEED_URL = '/inviz-data.json'
+const STATE_KEYS = ['company', 'transactions', 'clients', 'invoices', 'employees', 'payroll', 'closings'] as const
+
+export async function fetchSeed(): Promise<AccountingState | null> {
+  try {
+    const res = await fetch(SEED_URL, { cache: 'no-store' })
+    if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return null
+    const data = await res.json() as Partial<AccountingState>
+    if (STATE_KEYS.some((key) => data[key] === undefined)) return null
+    return data as AccountingState
+  } catch {
+    return null
+  }
+}
+
 function reducer(state: AccountingState, action: Action): AccountingState {
   switch (action.type) {
     case 'ADD_TRANSACTION': return { ...state, transactions: [action.payload, ...state.transactions] }
@@ -52,6 +69,15 @@ const StoreContext = createContext<{ state: AccountingState; dispatch: React.Dis
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, initialState)
   useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(state)), [state])
+  // 아직 샘플 데이터 그대로면 인비즈 데이터를 자동으로 들인다.
+  // 사용자가 손댄 데이터는 덮지 않도록, 처음 열 때 샘플일 때만 한 번 시도한다.
+  useEffect(() => {
+    if (state.company.name !== sampleState.company.name) return
+    let alive = true
+    fetchSeed().then((seed) => { if (alive && seed) dispatch({ type: 'IMPORT_STATE', payload: seed }) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const value = useMemo(() => ({ state, dispatch }), [state])
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

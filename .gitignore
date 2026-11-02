@@ -7,3 +7,4 @@ dist
 # 인비즈 실데이터 반입 파일 (급여·매출·거래처 포함 — 저장소에 넣지 않는다)
 인비즈_정산ON_*.json
 jeongsan_on_*.json
+public/inviz-data.json

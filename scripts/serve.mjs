@@ -28,7 +28,7 @@ createServer((request, response) => {
   if (!file.startsWith(root) || !existsSync(file) || statSync(file).isDirectory()) file = join(root, 'index.html')
   response.setHeader('Content-Type', mime[extname(file)] || 'application/octet-stream')
   response.setHeader('X-Content-Type-Options', 'nosniff')
-  response.setHeader('Cache-Control', file.endsWith('index.html') || file.endsWith('sw.js') ? 'no-cache' : 'public, max-age=31536000, immutable')
+  response.setHeader('Cache-Control', file.endsWith('index.html') || file.endsWith('sw.js') || file.endsWith('inviz-data.json') ? 'no-cache' : 'public, max-age=31536000, immutable')
   createReadStream(file).on('error', () => {
     response.statusCode = 500
     response.end('Internal Server Error')
