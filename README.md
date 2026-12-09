@@ -1,6 +1,6 @@
 # 정산ON — 회계 정산 프로그램
 
-WEHAGO 홈피스의 공개 화면과 설치된 Chrome PWA를 REA로 관찰한 뒤, 확인된 회계 업무 흐름을 독립적으로 재구현한 로컬 우선 웹 앱입니다. 원 서비스의 코드, 상표, 비공개 API 또는 사용자 데이터를 복사하지 않습니다.
+WEHAGO 홈피스의 공개 화면과 이 PC에 설치된 더존 로컬 에이전트를 REA로 분석한 뒤, 확인된 회계 업무 흐름을 독립적으로 재구현한 로컬 우선 웹 앱입니다. 원 서비스의 코드나 비공개 API를 포함하지 않습니다.
 
 ## 구현 기능
 
@@ -11,9 +11,10 @@ WEHAGO 홈피스의 공개 화면과 설치된 Chrome PWA를 REA로 관찰한 �
 - 인사·급여: 직원 등록, 월 급여 계산, 지급 완료
 - 거래처: 매출처/매입처 정보와 잔액 관리
 - 보고서: 손익계산서, 부가세 요약, 합계잔액시산표, CSV 내보내기
+- 회사 원본 데이터: 인비즈 SQLite 복제본의 매출·매입·계좌·계산서·직원·거래처·계정·계약·문서·R&D 조회와 DB 백업
 - PWA: 설치 가능한 독립 창, 앱 셸 오프라인 캐시
 
-데이터는 브라우저 `localStorage`에 저장됩니다. 데모/소규모 단일 사용자 용도이며, 실제 세무 신고나 다중 사용자 운영에는 서버 데이터베이스, 인증, 감사로그, 백업, 전자신고기관 연동이 추가로 필요합니다.
+핵심 화면 상태는 브라우저 `localStorage`에, 전체 회사 원본 복제본은 `%LOCALAPPDATA%\JeongsanON\data\accounting.db`에 저장됩니다. 로컬 단일 사용자 용도이며, 실제 세무 신고나 외부기관 제출 기능에는 별도 인증과 검증이 필요합니다.
 
 ## 실행
 
@@ -34,12 +35,20 @@ npm run preview
 
 Windows에서는 `Start-AccountProgram.ps1`을 실행하면 빌드된 앱의 로컬 서버가 숨김으로 시작되고 Chrome 앱 창이 열립니다. 바탕화면 바로가기도 이 실행기를 사용합니다.
 
+인비즈 경영관리의 최신 데이터를 다시 반입하고 빌드하려면 다음을 실행합니다. 원본 DB는 수정하지 않고 SQLite 온라인 백업으로 복제되며, 실데이터 파일은 Git에서 제외됩니다.
+
+```powershell
+.\scripts\Import-InvizData.ps1
+```
+
 ## 구조
 
 - `src/lib/accounting.ts`: 부가세, 자동 분개, 월 집계, 시산표
 - `src/store.tsx`: 로컬 영속 상태와 도메인 액션
 - `src/App.tsx`: 업무 화면과 입력 흐름
 - `src/data/sample.ts`: 비식별 샘플 데이터
+- `scripts/import-inviz.mjs`: 인비즈 DB를 정산ON 핵심 모델로 변환
+- `scripts/Import-InvizData.ps1`: 원본 스냅숏·변환·빌드 자동화
 - `public/manifest.webmanifest`, `public/sw.js`: PWA 설치 및 오프라인 셸
 
 상세한 역공학 근거와 기능 매핑은 별도 Obsidian 분석 문서에 있습니다.

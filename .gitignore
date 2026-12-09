@@ -8,3 +8,4 @@ dist
 인비즈_정산ON_*.json
 jeongsan_on_*.json
 public/inviz-data.json
+public/inviz-data-manifest.json

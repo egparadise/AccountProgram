@@ -36,6 +36,7 @@ export interface Client {
 
 export interface TaxInvoice {
   id: string
+  invoiceNumber?: string
   issueDate: string
   clientId: string
   item: string
@@ -92,4 +93,16 @@ export interface AccountingState {
   employees: Employee[]
   payroll: PayrollRun[]
   closings: Closing[]
+  migration?: {
+    source: string
+    sourceSha256: string
+    mappingVersion?: number
+    importedAt: string
+    fiscalYear: number
+    sourceTables: number
+    sourceRows: number
+    mappedTransactions: number
+    mappedClients: number
+    mappedInvoices: number
+  }
 }

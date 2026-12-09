@@ -19,6 +19,7 @@ type Action =
   | { type: 'RESET' }
 
 const STORAGE_KEY = 'jeongsan-on-state-v1'
+const SEED_VERSION_KEY = 'jeongsan-on-seed-version-v1'
 
 // 인비즈 경영관리에서 내보낸 회계 데이터. 로컬 서버가 이 경로로 내준다.
 // (파일이 없으면 서버는 index.html을 돌려주므로 Content-Type으로 걸러낸다)
@@ -68,13 +69,22 @@ const StoreContext = createContext<{ state: AccountingState; dispatch: React.Dis
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, initialState)
-  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(state)), [state])
-  // 아직 샘플 데이터 그대로면 인비즈 데이터를 자동으로 들인다.
-  // 사용자가 손댄 데이터는 덮지 않도록, 처음 열 때 샘플일 때만 한 번 시도한다.
   useEffect(() => {
-    if (state.company.name !== sampleState.company.name) return
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)) } catch (error) { console.warn('정산ON 로컬 저장 실패', error) }
+  }, [state])
+  // 새 원본 스냅숏은 한 번만 자동 반입한다. 교체 전 상태는 로컬 백업 키에 보관한다.
+  useEffect(() => {
     let alive = true
-    fetchSeed().then((seed) => { if (alive && seed) dispatch({ type: 'IMPORT_STATE', payload: seed }) })
+    fetchSeed().then((seed) => {
+      if (!alive || !seed) return
+      const incomingVersion = seed.migration ? `${seed.migration.sourceSha256}:${seed.migration.mappingVersion ?? 1}` : undefined
+      const importedVersion = localStorage.getItem(SEED_VERSION_KEY)
+      const shouldImport = state.company.name === sampleState.company.name || Boolean(incomingVersion && incomingVersion !== importedVersion)
+      if (!shouldImport) return
+      try { localStorage.setItem(`${STORAGE_KEY}-backup-${Date.now()}`, JSON.stringify(state)) } catch { /* 용량 부족 시 원본 DB 백업은 유지된다. */ }
+      dispatch({ type: 'IMPORT_STATE', payload: seed })
+      if (incomingVersion) localStorage.setItem(SEED_VERSION_KEY, incomingVersion)
+    })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

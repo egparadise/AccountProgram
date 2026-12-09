@@ -1,7 +1,7 @@
-import { type ChangeEvent, type FormEvent, type ReactNode, useMemo, useState } from 'react'
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react'
 import {
   BadgeDollarSign, Banknote, BarChart3, Bell, BookOpenCheck, Building2, CalendarDays,
-  CheckCircle2, ChevronDown, CircleDollarSign, CreditCard, Download, FileSpreadsheet,
+  CheckCircle2, ChevronDown, CircleDollarSign, CreditCard, Database, Download, FileSpreadsheet,
   FileText, LayoutDashboard, Menu, Plus, ReceiptText, Search, Settings, ShieldCheck,
   TrendingDown, TrendingUp, Trash2, UserRoundPlus, Users, WalletCards, X,
 } from 'lucide-react'
@@ -9,7 +9,7 @@ import { calculateVat, createJournal, dashboardTotals, isBalanced, number, summa
 import { fetchSeed, useStore } from './store'
 import type { AccountingState, Client, Employee, InvoiceStatus, PayrollRun, TaxInvoice, Transaction, TransactionType } from './types'
 
-type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'settings'
+type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'source' | 'settings'
 
 const PAGE_TITLES: Record<Page, [string, string]> = {
   dashboard: ['경영 대시보드', '우리 회사의 재무 흐름을 한눈에 확인하세요.'],
@@ -19,6 +19,7 @@ const PAGE_TITLES: Record<Page, [string, string]> = {
   payroll: ['인사·급여', '직원정보와 월 급여 계산, 지급 상태를 관리합니다.'],
   clients: ['거래처 관리', '매출처와 매입처의 기본정보 및 미수·미지급금을 관리합니다.'],
   reports: ['재무 보고서', '손익, 부가세, 합계잔액시산표를 조회하고 CSV로 내보냅니다.'],
+  source: ['회사 원본 데이터', '인비즈 경영관리에서 옮긴 전체 업무 데이터를 로컬에서 조회합니다.'],
   settings: ['회사·데이터 설정', '사업자 정보와 회계연도를 설정하고 로컬 데이터를 관리합니다.'],
 }
 
@@ -271,6 +272,55 @@ function Reports() {
   </Card></div>
 }
 
+type SourceSummary = { database: string; totalRows: number; tables: Array<{ name: string; label: string; rows: number }> }
+type SourceTable = { table: string; label: string; columns: string[]; rows: Array<Record<string, unknown>>; total: number; limit: number; offset: number }
+
+function SourceData() {
+  const [summary, setSummary] = useState<SourceSummary | null>(null)
+  const [selected, setSelected] = useState('fact_sale')
+  const [page, setPage] = useState<SourceTable | null>(null)
+  const [offset, setOffset] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch('/api/source/summary', { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error((await response.json()).error || '원본 DB를 읽지 못했습니다.')
+      return response.json() as Promise<SourceSummary>
+    }).then(setSummary).catch((reason: Error) => setError(reason.message))
+  }, [])
+
+  useEffect(() => {
+    fetch(`/api/source/table?name=${encodeURIComponent(selected)}&limit=100&offset=${offset}`, { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error((await response.json()).error || '테이블을 읽지 못했습니다.')
+      return response.json() as Promise<SourceTable>
+    }).then((result) => { setError(''); setPage(result) }).catch((reason: Error) => setError(reason.message))
+  }, [selected, offset])
+
+  const value = (item: unknown) => item == null ? '' : typeof item === 'object' ? JSON.stringify(item) : String(item)
+  return <div className="page-stack">
+    <div className="mini-kpis">
+      <Card><Database /><span>업무 테이블</span><strong>{summary?.tables.length ?? 0}개</strong></Card>
+      <Card><FileSpreadsheet /><span>조회 가능 행</span><strong>{number.format(summary?.totalRows ?? 0)}건</strong></Card>
+      <Card><ShieldCheck /><span>저장 위치</span><strong>이 PC 전용</strong></Card>
+    </div>
+    <Card>
+      <div className="section-head"><div><span className="eyebrow">MIGRATED DATABASE</span><h3>인비즈 전체 업무 데이터</h3></div><a className="secondary source-download" href="/api/source/download"><Download />DB 백업</a></div>
+      <p className="muted">매출·매입·계좌·계산서·직원·거래처·계정과목·계약·문서·R&amp;D 원본을 조회합니다. 비밀번호와 API 키가 있는 설정 테이블은 화면에서 제외했습니다.</p>
+      {error && <p className="source-error">{error}</p>}
+      <div className="source-layout">
+        <div className="source-tables">
+          {summary?.tables.map((item) => <button key={item.name} className={selected === item.name ? 'active' : ''} onClick={() => { setPage(null); setError(''); setSelected(item.name); setOffset(0) }}><span>{item.label}</span><b>{number.format(item.rows)}</b></button>)}
+        </div>
+        <div className="source-view">
+          <div className="table-caption"><span><strong>{page?.label ?? '불러오는 중'}</strong> {page && `${number.format(page.total)}건`}</span>{page && <span>{number.format(page.offset + 1)}–{number.format(Math.min(page.offset + page.limit, page.total))}</span>}</div>
+          {page && page.rows.length > 0 ? <div className="table-scroll source-table"><table><thead><tr>{page.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{page.rows.map((row, index) => <tr key={index}>{page.columns.map((column) => <td key={column} title={value(row[column])}>{value(row[column])}</td>)}</tr>)}</tbody></table></div> : !error && <Empty title="데이터가 없습니다" text="선택한 업무 테이블에 저장된 행이 없습니다." />}
+          {page && <div className="source-pagination"><button className="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>이전</button><button className="secondary" disabled={offset + 100 >= page.total} onClick={() => setOffset(offset + 100)}>다음</button></div>}
+        </div>
+      </div>
+    </Card>
+  </div>
+}
+
 function SettingsPage() {
   const { state, dispatch } = useStore(); const [saved, setSaved] = useState(false); const [note, setNote] = useState('')
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const data = new FormData(event.currentTarget); dispatch({ type: 'UPDATE_COMPANY', payload: { name: String(data.get('name')), businessNumber: String(data.get('businessNumber')), representative: String(data.get('representative')), fiscalYear: Number(data.get('fiscalYear')) } }); setSaved(true); window.setTimeout(() => setSaved(false), 2000) }
@@ -304,16 +354,16 @@ ${seed.company.name} · 거래 ${seed.transactions.length}건 · 거래처 ${see
     }
     window.setTimeout(() => setNote(''), 4000)
   }
-  return <div className="settings-grid"><Card><div className="section-head"><div><span className="eyebrow">COMPANY PROFILE</span><h3>사업자 정보</h3></div>{saved && <Badge tone="green">저장됨</Badge>}</div><form className="form-stack" onSubmit={submit}><div className="form-grid"><label className="span-2">회사명<input name="name" defaultValue={state.company.name} required /></label><label>사업자등록번호<input name="businessNumber" defaultValue={state.company.businessNumber} required /></label><label>대표자<input name="representative" defaultValue={state.company.representative} required /></label><label>회계연도<input type="number" name="fiscalYear" min="2000" max="2100" defaultValue={state.company.fiscalYear} required /></label></div><div className="form-actions"><button className="primary">변경사항 저장</button></div></form></Card><Card><div className="section-head"><div><span className="eyebrow">LOCAL DATA</span><h3>데이터 보관</h3></div></div><div className="data-summary"><div><FileSpreadsheet /><span><strong>{state.transactions.length}</strong> 거래</span></div><div><Users /><span><strong>{state.clients.length}</strong> 거래처</span></div><div><ReceiptText /><span><strong>{state.invoices.length}</strong> 계산서</span></div></div><div className="danger-zone" style={{ borderColor: '#cbd5e1', background: '#f8fafc' }}><strong>데이터 가져오기 · 내보내기</strong><p>인비즈 경영관리에서 뽑은 JSON을 불러오거나, 지금 상태를 파일로 저장합니다.</p>{note && <p style={{ color: note.includes('실패') ? '#b91c1c' : '#047857', fontWeight: 600 }}>{note}</p>}<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="primary" onClick={reloadInviz}>인비즈 데이터 다시 불러오기</button><label className="secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 600 }}>JSON 가져오기<input type="file" accept="application/json,.json" onChange={importJson} style={{ display: 'none' }} /></label><button className="secondary" onClick={exportJson}>JSON 내보내기</button></div></div><div className="danger-zone"><strong>샘플 데이터로 초기화</strong><p>현재 브라우저에 저장된 변경사항이 모두 사라집니다.</p><button className="secondary danger-text" onClick={() => window.confirm('모든 변경사항을 지우고 샘플로 되돌릴까요?') && dispatch({ type: 'RESET' })}>데이터 초기화</button></div></Card></div>
+  return <div className="settings-grid"><Card><div className="section-head"><div><span className="eyebrow">COMPANY PROFILE</span><h3>사업자 정보</h3></div>{saved && <Badge tone="green">저장됨</Badge>}</div><form className="form-stack" onSubmit={submit}><div className="form-grid"><label className="span-2">회사명<input name="name" defaultValue={state.company.name} required /></label><label>사업자등록번호<input name="businessNumber" defaultValue={state.company.businessNumber} required /></label><label>대표자<input name="representative" defaultValue={state.company.representative} required /></label><label>회계연도<input type="number" name="fiscalYear" min="2000" max="2100" defaultValue={state.company.fiscalYear} required /></label></div><div className="form-actions"><button className="primary">변경사항 저장</button></div></form></Card><Card><div className="section-head"><div><span className="eyebrow">LOCAL DATA</span><h3>데이터 보관</h3></div></div><div className="data-summary"><div><FileSpreadsheet /><span><strong>{state.transactions.length}</strong> 거래</span></div><div><Users /><span><strong>{state.clients.length}</strong> 거래처</span></div><div><ReceiptText /><span><strong>{state.invoices.length}</strong> 계산서</span></div></div>{state.migration && <div className="migration-note"><strong>인비즈 원본 반입 완료</strong><span>{state.migration.sourceTables}개 테이블 · {number.format(state.migration.sourceRows)}행 · {new Date(state.migration.importedAt).toLocaleString('ko-KR')}</span></div>}<div className="danger-zone" style={{ borderColor: '#cbd5e1', background: '#f8fafc' }}><strong>데이터 가져오기 · 내보내기</strong><p>인비즈 경영관리에서 뽑은 JSON을 불러오거나, 지금 상태를 파일로 저장합니다.</p>{note && <p style={{ color: note.includes('실패') ? '#b91c1c' : '#047857', fontWeight: 600 }}>{note}</p>}<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="primary" onClick={reloadInviz}>인비즈 데이터 다시 불러오기</button><label className="secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', fontWeight: 600 }}>JSON 가져오기<input type="file" accept="application/json,.json" onChange={importJson} style={{ display: 'none' }} /></label><button className="secondary" onClick={exportJson}>JSON 내보내기</button></div></div><div className="danger-zone"><strong>샘플 데이터로 초기화</strong><p>현재 브라우저에 저장된 변경사항이 모두 사라집니다.</p><button className="secondary danger-text" onClick={() => window.confirm('모든 변경사항을 지우고 샘플로 되돌릴까요?') && dispatch({ type: 'RESET' })}>데이터 초기화</button></div></Card></div>
 }
 
 function App() {
   const { state } = useStore(); const [page, setPage] = useState<Page>('dashboard'); const [mobileOpen, setMobileOpen] = useState(false)
   const menu = useMemo(() => [
-    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['settings', '설정', Settings],
+    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['source', '회사 원본 데이터', Database], ['settings', '설정', Settings],
   ] as const, [])
   const [title, subtitle] = PAGE_TITLES[page]
-  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, settings: <SettingsPage /> }
+  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, source: <SourceData />, settings: <SettingsPage /> }
   return <div className="app-shell">
     <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}><div className="brand"><span className="brand-mark"><FileSpreadsheet /></span><div><strong>정산ON</strong><small>ACCOUNTING</small></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X /></button></div><div className="company-switch"><span>{state.company.name.slice(0, 1)}</span><div><strong>{state.company.name}</strong><small>{state.company.fiscalYear} 회계연도</small></div><ChevronDown size={16} /></div><nav>{menu.map(([id, label, Icon]) => <button key={id} className={page === id ? 'active' : ''} onClick={() => { setPage(id); setMobileOpen(false) }}><Icon /><span>{label}</span>{id === 'settlement' && state.closings.length > 0 && <i>{state.closings.length}</i>}</button>)}</nav><div className="sidebar-foot"><div className="secure"><ShieldCheck /><span><strong>오프라인 저장</strong><small>브라우저 암호화 영역</small></span></div><small>v1.0.0 · 독립 구현</small></div></aside>
     {mobileOpen && <div className="mobile-overlay" onClick={() => setMobileOpen(false)} />}
