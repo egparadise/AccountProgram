@@ -5,11 +5,12 @@ import {
   FileText, LayoutDashboard, Menu, Plus, ReceiptText, Search, Settings, ShieldCheck,
   TrendingDown, TrendingUp, Trash2, UserRoundPlus, Users, WalletCards, X,
 } from 'lucide-react'
-import { calculateVat, createJournal, dashboardTotals, isBalanced, number, summarizeMonth, toCsv, trialBalance, won } from './lib/accounting'
+import { accountLedger, calculateVat, cashbook, clientLedger, createJournal, dashboardTotals, isBalanced, journalRows, number, summarizeMonth, toCsv, trialBalance, won } from './lib/accounting'
+import { connectorSpecs, createIntegrationPackage, integrationReadiness } from './lib/integrations'
 import { fetchSeed, useStore } from './store'
 import type { AccountingState, Client, Employee, InvoiceStatus, PayrollRun, TaxInvoice, Transaction, TransactionType } from './types'
 
-type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'source' | 'settings'
+type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'smarta' | 'source' | 'settings'
 
 const PAGE_TITLES: Record<Page, [string, string]> = {
   dashboard: ['경영 대시보드', '우리 회사의 재무 흐름을 한눈에 확인하세요.'],
@@ -19,6 +20,7 @@ const PAGE_TITLES: Record<Page, [string, string]> = {
   payroll: ['인사·급여', '직원정보와 월 급여 계산, 지급 상태를 관리합니다.'],
   clients: ['거래처 관리', '매출처와 매입처의 기본정보 및 미수·미지급금을 관리합니다.'],
   reports: ['재무 보고서', '손익, 부가세, 합계잔액시산표를 조회하고 CSV로 내보냅니다.'],
+  smarta: ['SmartA 업무', '인증 화면과 공식 백업에서 확인한 더존 업무 구조를 정산ON 방식으로 사용합니다.'],
   source: ['회사 원본 데이터', '인비즈 경영관리에서 옮긴 전체 업무 데이터를 로컬에서 조회합니다.'],
   settings: ['회사·데이터 설정', '사업자 정보와 회계연도를 설정하고 로컬 데이터를 관리합니다.'],
 }
@@ -272,6 +274,85 @@ function Reports() {
   </Card></div>
 }
 
+const smartaCatalog = [
+  { category: '전표관리·자동전표', items: [['일반전표입력', 'SABK0102', '거래·전표'], ['매입매출전표입력', 'SABK0103', '거래·전표'], ['경비청구', 'SABK0128', '거래·전표'], ['전자세금계산서 수집', 'SAAC0103', '세금계산서'], ['신용카드 수집', 'SAAC0105', '회사 원본 데이터'], ['통장 수집', 'SAAC0107', '회사 원본 데이터']] },
+  { category: '주요장부·AI 점검', items: [['분개장', 'SABK0113', '이 화면'], ['총계정원장', 'SABK0114', '이 화면'], ['현금출납장', 'SABK0115', '이 화면'], ['계정별원장', 'SABK0107', '이 화면'], ['거래처원장', 'SABK0109', '이 화면'], ['AI 업무점검', 'SMRI0109', '월 정산']] },
+  { category: '결산·재무제표', items: [['결산자료입력', 'SACL0101', '월 정산'], ['합계잔액시산표', 'SACL0104', '보고서'], ['재무상태표', 'SACL0105', '회사 원본 데이터'], ['손익계산서', 'SACL0106', '보고서'], ['이익잉여금처분계산서', 'SACL0108', '회사 원본 데이터'], ['현금흐름표', 'SACL0126', '이 화면']] },
+  { category: '부가가치세', items: [['부가가치세신고서', 'SAVF0101', '보고서'], ['부가세 위험분석', 'SMRI0107', '월 정산'], ['세금계산서합계표', 'SAVF0117', '세금계산서'], ['부가세 전자신고', 'SAVQ0101', '백업 보관']] },
+  { category: '고정자산·자금예산', items: [['고정자산등록', 'SAAS0101', '회사 원본 데이터'], ['자금일보', 'SAFM0101', '이 화면'], ['자금계획', 'SAFM0102', '이 화면'], ['예산등록·집행', 'SAUM0101–0108', '회사 원본 데이터']] },
+  { category: '기초정보·데이터관리', items: [['거래처등록', 'SABC0104', '거래처'], ['부서등록', 'SABC0103', '회사 원본 데이터'], ['사원등록', 'SWPM0108', '인사·급여'], ['계정과목등록', 'SABC0108', '회사 원본 데이터'], ['데이터백업', 'SADM0114', '이 화면'], ['데이터복구', 'SADM0115', '백업 보관']] },
+] as const
+
+type WehagoBackup = {
+  exists: boolean
+  filename?: string
+  bytes?: number
+  sha256?: string
+  entryCount?: number
+  encryptedCount?: number
+  modules?: string[]
+  fiscalYear?: number
+  backupPeriod?: number
+  localOnly?: boolean
+}
+
+function SmartAWorkspace() {
+  const { state } = useStore()
+  const [tab, setTab] = useState<'journal' | 'ledger' | 'client' | 'cash' | 'catalog' | 'integration' | 'backup'>('journal')
+  const [account, setAccount] = useState('')
+  const [clientId, setClientId] = useState('')
+  const [backup, setBackup] = useState<WehagoBackup | null>(null)
+  const [backupError, setBackupError] = useState('')
+  const annual = useMemo(() => state.transactions.filter((item) => item.date.startsWith(String(state.company.fiscalYear))), [state.company.fiscalYear, state.transactions])
+  const journals = useMemo(() => journalRows(annual), [annual])
+  const accounts = useMemo(() => trialBalance(annual).map((row) => row.account), [annual])
+  const selectedAccount = accounts.includes(account) ? account : accounts[0] || ''
+  const ledger = useMemo(() => accountLedger(annual, selectedAccount), [annual, selectedAccount])
+  const clientIds = useMemo(() => Array.from(new Set(annual.map((item) => item.clientId).filter((item): item is string => Boolean(item)))), [annual])
+  const selectedClientId = clientIds.includes(clientId) ? clientId : clientIds[0] || ''
+  const clientRows = useMemo(() => clientLedger(annual, selectedClientId), [annual, selectedClientId])
+  const cash = useMemo(() => cashbook(annual), [annual])
+  const readiness = useMemo(() => integrationReadiness(state), [state])
+  const clientName = (id?: string) => state.clients.find((item) => item.id === id)?.name ?? '자체거래'
+
+  useEffect(() => {
+    fetch('/api/wehago/backup', { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error((await response.json()).error || 'WEHAGO 백업을 확인하지 못했습니다.')
+      return response.json() as Promise<WehagoBackup>
+    }).then(setBackup).catch((reason: Error) => setBackupError(reason.message))
+  }, [])
+
+  function downloadCurrent() {
+    const rows = tab === 'journal'
+      ? journals.map((row) => ({ 일자: row.date, 거래처: clientName(row.clientId), 적요: row.description, 계정과목: row.account, 차변: row.debit, 대변: row.credit }))
+      : (tab === 'ledger' ? ledger : tab === 'client' ? clientRows : cash).map((row) => ({ 일자: row.date, 거래처: clientName(row.clientId), 적요: row.description, 계정과목: row.account, 차변: row.debit, 대변: row.credit, 잔액: row.balance }))
+    const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${state.company.fiscalYear}-${tab}.csv`; anchor.click(); URL.revokeObjectURL(url)
+  }
+
+  function downloadIntegrationPackage() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(createIntegrationPackage(state), null, 2)], { type: 'application/json' }))
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `jeongsan-on-integration-preauth-${state.company.fiscalYear}.json`; anchor.click(); URL.revokeObjectURL(url)
+  }
+
+  const ledgerTable = (rows: ReturnType<typeof accountLedger>, showAccount = false) => rows.length ? <div className="table-scroll"><table><thead><tr><th>일자</th><th>거래처 / 적요</th>{showAccount && <th>계정과목</th>}<th className="right">차변</th><th className="right">대변</th><th className="right">잔액</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.transactionId}-${row.account}-${index}`}><td className="mono">{row.date}</td><td><strong>{clientName(row.clientId)}</strong><small>{row.description}</small></td>{showAccount && <td>{row.account}</td>}<td className="right">{won.format(row.debit)}</td><td className="right">{won.format(row.credit)}</td><td className="right amount">{won.format(row.balance)}</td></tr>)}</tbody></table></div> : <Empty title="표시할 원장이 없습니다" text="해당 회계연도의 거래를 등록하면 원장이 자동 작성됩니다." />
+
+  return <div className="page-stack">
+    <div className="notice-strip"><ShieldCheck size={18} /><span><strong>독립 구현</strong> · SmartA 인증 화면과 공식 백업 구조를 근거로 정산ON 데이터 모델에 맞게 구현했습니다.</span><span className="notice-date">{state.company.fiscalYear}년</span></div>
+    <div className="mini-kpis smarta-kpis"><Card><BookOpenCheck /><span>분개 행</span><strong>{number.format(journals.length)}건</strong></Card><Card><FileSpreadsheet /><span>계정과목</span><strong>{number.format(accounts.length)}개</strong></Card><Card><Banknote /><span>현금·예금 잔액</span><strong>{won.format(cash.at(-1)?.balance ?? 0)}</strong></Card></div>
+    <Card>
+      <div className="toolbar simple smarta-toolbar"><div className="report-tabs"><button className={tab === 'journal' ? 'active' : ''} onClick={() => setTab('journal')}>분개장</button><button className={tab === 'ledger' ? 'active' : ''} onClick={() => setTab('ledger')}>계정별원장</button><button className={tab === 'client' ? 'active' : ''} onClick={() => setTab('client')}>거래처원장</button><button className={tab === 'cash' ? 'active' : ''} onClick={() => setTab('cash')}>현금출납장</button><button className={tab === 'catalog' ? 'active' : ''} onClick={() => setTab('catalog')}>업무 대응표</button><button className={tab === 'integration' ? 'active' : ''} onClick={() => setTab('integration')}>연동 준비</button><button className={tab === 'backup' ? 'active' : ''} onClick={() => setTab('backup')}>공식 백업</button></div>{(['journal', 'ledger', 'client', 'cash'] as const).includes(tab as 'journal' | 'ledger' | 'client' | 'cash') && <button className="secondary" onClick={downloadCurrent}><Download />CSV</button>}</div>
+      {tab === 'journal' && (journals.length ? <div className="table-scroll"><table><thead><tr><th>일자</th><th>거래처 / 적요</th><th>계정과목</th><th className="right">차변</th><th className="right">대변</th></tr></thead><tbody>{journals.map((row, index) => <tr key={`${row.transactionId}-${row.account}-${index}`}><td className="mono">{row.date}</td><td><strong>{clientName(row.clientId)}</strong><small>{row.description}</small></td><td>{row.account}</td><td className="right">{won.format(row.debit)}</td><td className="right">{won.format(row.credit)}</td></tr>)}</tbody></table></div> : <Empty title="분개가 없습니다" text="거래를 등록하면 차변·대변 분개가 자동 생성됩니다." />)}
+      {tab === 'ledger' && <><div className="ledger-filter"><label>계정과목<select value={selectedAccount} onChange={(event) => setAccount(event.target.value)}>{accounts.map((item) => <option key={item}>{item}</option>)}</select></label><span>기말 잔액 <strong>{won.format(ledger.at(-1)?.balance ?? 0)}</strong></span></div>{ledgerTable(ledger)}</>}
+      {tab === 'client' && <><div className="ledger-filter"><label>거래처<select value={selectedClientId} onChange={(event) => setClientId(event.target.value)}>{clientIds.map((id) => <option key={id} value={id}>{clientName(id)}</option>)}</select></label><span>채권(+) · 채무(-) 잔액 <strong>{won.format(clientRows.at(-1)?.balance ?? 0)}</strong></span></div>{ledgerTable(clientRows)}</>}
+      {tab === 'cash' && ledgerTable(cash, true)}
+      {tab === 'catalog' && <div className="smarta-catalog">{smartaCatalog.map((group) => <section key={group.category}><h3>{group.category}</h3>{group.items.map(([name, code, destination]) => <div key={code}><span><strong>{name}</strong><small>{code}</small></span><Badge tone={destination === '이 화면' ? 'green' : 'blue'}>{destination}</Badge></div>)}</section>)}</div>}
+      {tab === 'integration' && <div className="integration-panel"><div className="integration-summary"><div><span className={`integration-score ${readiness.ready ? 'ready' : ''}`}>{readiness.passed}/{readiness.total}</span><span><strong>외부 연동 사전검증</strong><small>인증·전송은 수행하지 않습니다.</small></span></div><button className="primary" onClick={downloadIntegrationPackage}><Download />전송 전 패키지</button></div><div className="integration-checks">{readiness.checks.map((item) => <div key={item.label}><span className={item.pass ? 'check-pass' : 'check-warn'}>{item.pass ? <CheckCircle2 /> : <Bell />}</span><strong>{item.label}</strong><Badge tone={item.pass ? 'green' : 'amber'}>{item.pass ? '통과' : '보완 필요'}</Badge></div>)}</div><div className="connector-grid">{connectorSpecs.map((connector) => <article key={connector.id}><div><Badge tone="amber">인증 전</Badge><small>{connector.id}</small></div><h3>{connector.name}</h3><dl><div><dt>인증 방식</dt><dd>{connector.auth}</dd></div><div><dt>준비 데이터</dt><dd>{connector.payload}</dd></div></dl><button className="secondary" disabled>향후 연결 지점</button></article>)}</div><div className="backup-warning"><ShieldCheck /><span><strong>보안 경계:</strong> 생성 파일은 이 PC에만 내려받으며 외부로 전송되지 않습니다. 인증서, 비밀번호, 토큰 입력란과 자동 로그인 코드는 의도적으로 포함하지 않았습니다.</span></div></div>}
+      {tab === 'backup' && <div className="backup-panel">{backupError ? <p className="source-error">{backupError}</p> : !backup ? <p className="muted">공식 백업을 확인하는 중입니다.</p> : backup.exists ? <><div className="backup-status"><span><Database /></span><div><Badge tone="green">검증 완료</Badge><h3>{backup.filename}</h3><p>WEHAGO SmartA10에서 직접 내려받은 암호화 백업이며 이 PC에서만 보관됩니다.</p></div><a className="primary source-download" href="/api/wehago/backup/download"><Download />WDB 보관본</a></div><dl className="backup-details"><div><dt>파일 크기</dt><dd>{number.format(backup.bytes ?? 0)} bytes</dd></div><div><dt>백업 범위</dt><dd>{backup.modules?.join(' · ')}</dd></div><div><dt>내부 항목</dt><dd>{number.format(backup.entryCount ?? 0)}개</dd></div><div><dt>암호화 확인</dt><dd>{number.format(backup.encryptedCount ?? 0)} / {number.format(backup.entryCount ?? 0)}</dd></div><div className="wide"><dt>SHA-256</dt><dd className="mono hash">{backup.sha256}</dd></div></dl><div className="backup-warning"><ShieldCheck /><span><strong>비밀번호는 저장하지 않습니다.</strong> WDB 내부 값은 암호화되어 있으므로 화면 데이터로 자동 병합하지 않았습니다. 현재 정산ON에는 별도로 반입·검증한 인비즈 로컬 DB가 연결되어 있습니다.</span></div></> : <Empty title="공식 백업이 없습니다" text="WEHAGO에서 내려받은 WDB 보관본을 찾지 못했습니다." />}</div>}
+    </Card>
+  </div>
+}
+
 type SourceSummary = { database: string; totalRows: number; tables: Array<{ name: string; label: string; rows: number }> }
 type SourceTable = { table: string; label: string; columns: string[]; rows: Array<Record<string, unknown>>; total: number; limit: number; offset: number }
 
@@ -360,10 +441,10 @@ ${seed.company.name} · 거래 ${seed.transactions.length}건 · 거래처 ${see
 function App() {
   const { state } = useStore(); const [page, setPage] = useState<Page>('dashboard'); const [mobileOpen, setMobileOpen] = useState(false)
   const menu = useMemo(() => [
-    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['source', '회사 원본 데이터', Database], ['settings', '설정', Settings],
+    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['smarta', 'SmartA 업무', BookOpenCheck], ['source', '회사 원본 데이터', Database], ['settings', '설정', Settings],
   ] as const, [])
   const [title, subtitle] = PAGE_TITLES[page]
-  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, source: <SourceData />, settings: <SettingsPage /> }
+  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, smarta: <SmartAWorkspace />, source: <SourceData />, settings: <SettingsPage /> }
   return <div className="app-shell">
     <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}><div className="brand"><span className="brand-mark"><FileSpreadsheet /></span><div><strong>정산ON</strong><small>ACCOUNTING</small></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X /></button></div><div className="company-switch"><span>{state.company.name.slice(0, 1)}</span><div><strong>{state.company.name}</strong><small>{state.company.fiscalYear} 회계연도</small></div><ChevronDown size={16} /></div><nav>{menu.map(([id, label, Icon]) => <button key={id} className={page === id ? 'active' : ''} onClick={() => { setPage(id); setMobileOpen(false) }}><Icon /><span>{label}</span>{id === 'settlement' && state.closings.length > 0 && <i>{state.closings.length}</i>}</button>)}</nav><div className="sidebar-foot"><div className="secure"><ShieldCheck /><span><strong>오프라인 저장</strong><small>브라우저 암호화 영역</small></span></div><small>v1.0.0 · 독립 구현</small></div></aside>
     {mobileOpen && <div className="mobile-overlay" onClick={() => setMobileOpen(false)} />}

@@ -1,5 +1,7 @@
 import { createServer } from 'node:http'
 import { createReadStream, existsSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,6 +12,7 @@ const host = '127.0.0.1'
 const port = Number(process.argv[2] || process.env.ACCOUNT_PROGRAM_PORT || 4173)
 const privateDataRoot = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
 const accountingDb = join(privateDataRoot, 'JeongsanON', 'data', 'accounting.db')
+const wehagoBackup = join(privateDataRoot, 'JeongsanON', 'imports', 'wehago', 'WEHAGO-SmartA10-15-2026.wdb')
 const businessTables = new Map([
   ['company_info', '회사 정보'], ['dim_account', '계정과목'], ['dim_bank_account', '계좌'], ['dim_card', '카드'],
   ['dim_department', '부서'], ['dim_employee', '직원'], ['dim_party', '거래처'], ['dim_product', '제품'],
@@ -49,7 +52,48 @@ function withDatabase(response, action) {
   try { action(database) } finally { database.close() }
 }
 
-createServer((request, response) => {
+function zipInventory(buffer) {
+  const minimum = Math.max(0, buffer.length - 65_557)
+  let eocd = -1
+  for (let offset = buffer.length - 22; offset >= minimum; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) { eocd = offset; break }
+  }
+  if (eocd < 0) throw new Error('ZIP 중앙 디렉터리를 찾을 수 없습니다.')
+  const expected = buffer.readUInt16LE(eocd + 10)
+  let offset = buffer.readUInt32LE(eocd + 16)
+  let entries = 0
+  let encrypted = 0
+  while (entries < expected && offset + 46 <= buffer.length && buffer.readUInt32LE(offset) === 0x02014b50) {
+    const flags = buffer.readUInt16LE(offset + 8)
+    const nameLength = buffer.readUInt16LE(offset + 28)
+    const extraLength = buffer.readUInt16LE(offset + 30)
+    const commentLength = buffer.readUInt16LE(offset + 32)
+    if ((flags & 1) === 1) encrypted += 1
+    entries += 1
+    offset += 46 + nameLength + extraLength + commentLength
+  }
+  return { entries, encrypted }
+}
+
+async function backupMetadata() {
+  if (!existsSync(wehagoBackup)) return { exists: false }
+  const buffer = await readFile(wehagoBackup)
+  const inventory = zipInventory(buffer)
+  return {
+    exists: true,
+    filename: 'WEHAGO-SmartA10-15-2026.wdb',
+    bytes: buffer.length,
+    sha256: createHash('sha256').update(buffer).digest('hex').toUpperCase(),
+    entryCount: inventory.entries,
+    encryptedCount: inventory.encrypted,
+    modules: ['회계관리', '급여관리', '법인·개인'],
+    fiscalYear: 2026,
+    backupPeriod: 15,
+    localOnly: true,
+  }
+}
+
+createServer(async (request, response) => {
   const url = new URL(request.url || '/', `http://${host}:${port}`)
   const pathname = decodeURIComponent(url.pathname)
   if (pathname === '/api/source/summary') return withDatabase(response, (database) => {
@@ -72,6 +116,17 @@ createServer((request, response) => {
     response.setHeader('Content-Disposition', 'attachment; filename="jeongsan-on-accounting.db"')
     response.setHeader('Cache-Control', 'no-store')
     return createReadStream(accountingDb).pipe(response)
+  }
+  if (pathname === '/api/wehago/backup') {
+    try { return json(response, 200, await backupMetadata()) }
+    catch (error) { return json(response, 500, { error: error instanceof Error ? error.message : '백업을 확인하지 못했습니다.' }) }
+  }
+  if (pathname === '/api/wehago/backup/download') {
+    if (!existsSync(wehagoBackup)) return json(response, 404, { error: 'WEHAGO 백업이 없습니다.' })
+    response.setHeader('Content-Type', 'application/octet-stream')
+    response.setHeader('Content-Disposition', 'attachment; filename="WEHAGO-SmartA10-15-2026.wdb"')
+    response.setHeader('Cache-Control', 'no-store')
+    return createReadStream(wehagoBackup).pipe(response)
   }
   const relative = normalize(pathname).replace(/^[/\\]+/, '')
   let file = resolve(root, relative)

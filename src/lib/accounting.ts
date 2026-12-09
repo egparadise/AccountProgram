@@ -87,6 +87,74 @@ export function trialBalance(transactions: Transaction[]) {
   return [...rows.values()].sort((a, b) => a.account.localeCompare(b.account, 'ko'))
 }
 
+export interface JournalRow {
+  transactionId: string
+  date: string
+  description: string
+  clientId?: string
+  account: string
+  debit: number
+  credit: number
+}
+
+export interface LedgerRow extends JournalRow {
+  balance: number
+}
+
+export function journalRows(transactions: Transaction[]): JournalRow[] {
+  return transactions
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+    .flatMap((transaction) => transaction.journal.map((line) => ({
+      transactionId: transaction.id,
+      date: transaction.date,
+      description: transaction.description,
+      clientId: transaction.clientId,
+      account: line.account,
+      debit: line.debit,
+      credit: line.credit,
+    })))
+}
+
+export function accountLedger(transactions: Transaction[], account: string): LedgerRow[] {
+  let balance = 0
+  return journalRows(transactions).filter((row) => row.account === account).map((row) => {
+    balance += row.debit - row.credit
+    return { ...row, balance }
+  })
+}
+
+export function cashbook(transactions: Transaction[]): LedgerRow[] {
+  let balance = 0
+  return journalRows(transactions).filter((row) => /현금|예금/.test(row.account)).map((row) => {
+    balance += row.debit - row.credit
+    return { ...row, balance }
+  })
+}
+
+export function clientLedger(transactions: Transaction[], clientId: string): LedgerRow[] {
+  let balance = 0
+  return transactions
+    .filter((transaction) => transaction.clientId === clientId)
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+    .map((transaction) => {
+      const debit = transaction.type === 'sale' || transaction.type === 'withdrawal' ? transaction.total : 0
+      const credit = transaction.type === 'purchase' || transaction.type === 'expense' || transaction.type === 'deposit' ? transaction.total : 0
+      balance += debit - credit
+      return {
+        transactionId: transaction.id,
+        date: transaction.date,
+        description: transaction.description,
+        clientId: transaction.clientId,
+        account: '거래처잔액',
+        debit,
+        credit,
+        balance,
+      }
+    })
+}
+
 export function dashboardTotals(state: AccountingState) {
   const year = String(state.company.fiscalYear)
   const annual = state.transactions.filter((item) => item.date.startsWith(year))

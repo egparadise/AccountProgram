@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calculateVat, createJournal, isBalanced, summarizeMonth, trialBalance } from './accounting'
+import { accountLedger, calculateVat, cashbook, clientLedger, createJournal, isBalanced, journalRows, summarizeMonth, trialBalance } from './accounting'
 import type { Transaction } from '../types'
 
 function transaction(type: Transaction['type'], date: string, supplyAmount: number, status: Transaction['status'] = 'paid'): Transaction {
@@ -41,5 +41,23 @@ describe('회계 계산', () => {
   it('합계잔액시산표의 차변·대변 총액이 일치한다', () => {
     const balance = trialBalance([transaction('sale', '2026-10-01', 100_000), transaction('expense', '2026-10-02', 30_000)])
     expect(balance.reduce((sum, row) => sum + row.debit, 0)).toBe(balance.reduce((sum, row) => sum + row.credit, 0))
+  })
+
+  it('분개장과 계정별 원장을 일자순으로 만들고 잔액을 누적한다', () => {
+    const rows = [transaction('withdrawal', '2026-10-03', 30_000), transaction('deposit', '2026-10-01', 100_000)]
+    expect(journalRows(rows)[0].date).toBe('2026-10-01')
+    expect(accountLedger(rows, '보통예금').map((row) => row.balance)).toEqual([100_000, 70_000])
+  })
+
+  it('현금출납장은 현금·예금 계정만 포함한다', () => {
+    const rows = cashbook([transaction('sale', '2026-10-01', 100_000), transaction('deposit', '2026-10-02', 110_000)])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ account: '보통예금', debit: 110_000, balance: 110_000 })
+  })
+
+  it('거래처원장은 매출채권과 매입채무 흐름을 누적한다', () => {
+    const sale = { ...transaction('sale', '2026-10-01', 100_000), clientId: 'client-1' }
+    const deposit = { ...transaction('deposit', '2026-10-03', 50_000), clientId: 'client-1' }
+    expect(clientLedger([deposit, sale], 'client-1').map((row) => row.balance)).toEqual([110_000, 60_000])
   })
 })
