@@ -22,6 +22,29 @@ export interface Transaction {
   evidence: 'tax-invoice' | 'card-slip' | 'cash-receipt' | 'none'
   journal: JournalLine[]
   createdAt: string
+  department?: string
+  project?: string
+}
+
+export interface FixedAsset {
+  id: string
+  name: string
+  category: string
+  acquiredAt: string
+  cost: number
+  residualValue: number
+  usefulLife: number
+  method: 'straight-line'
+  department: string
+  project?: string
+}
+
+export interface Budget {
+  id: string
+  month: string
+  department: string
+  account: '매출' | '매입' | '경비'
+  amount: number
 }
 
 export interface Client {
@@ -93,6 +116,8 @@ export interface AccountingState {
   employees: Employee[]
   payroll: PayrollRun[]
   closings: Closing[]
+  fixedAssets: FixedAsset[]
+  budgets: Budget[]
   migration?: {
     source: string
     sourceSha256: string

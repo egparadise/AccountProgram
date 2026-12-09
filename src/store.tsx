@@ -1,12 +1,13 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useReducer } from 'react'
 import { sampleState } from './data/sample'
-import type { AccountingState, Client, Closing, Company, Employee, PayrollRun, TaxInvoice, Transaction } from './types'
+import type { AccountingState, Budget, Client, Closing, Company, Employee, FixedAsset, PayrollRun, TaxInvoice, Transaction } from './types'
 
 type Action =
   | { type: 'ADD_TRANSACTION'; payload: Transaction }
   | { type: 'DELETE_TRANSACTION'; payload: string }
   | { type: 'UPDATE_TRANSACTION_STATUS'; payload: { id: string; status: Transaction['status'] } }
+  | { type: 'UPDATE_TRANSACTION_DIMENSIONS'; payload: { id: string; department: string; project: string } }
   | { type: 'ADD_CLIENT'; payload: Client }
   | { type: 'ADD_INVOICE'; payload: TaxInvoice }
   | { type: 'UPDATE_INVOICE_STATUS'; payload: { id: string; status: TaxInvoice['status'] } }
@@ -14,6 +15,10 @@ type Action =
   | { type: 'SET_PAYROLL'; payload: PayrollRun[] }
   | { type: 'ADD_CLOSING'; payload: Closing }
   | { type: 'REMOVE_CLOSING'; payload: string }
+  | { type: 'ADD_FIXED_ASSET'; payload: FixedAsset }
+  | { type: 'DELETE_FIXED_ASSET'; payload: string }
+  | { type: 'ADD_BUDGET'; payload: Budget }
+  | { type: 'DELETE_BUDGET'; payload: string }
   | { type: 'UPDATE_COMPANY'; payload: Company }
   | { type: 'IMPORT_STATE'; payload: AccountingState }
   | { type: 'RESET' }
@@ -26,13 +31,17 @@ const SEED_VERSION_KEY = 'jeongsan-on-seed-version-v1'
 export const SEED_URL = '/inviz-data.json'
 const STATE_KEYS = ['company', 'transactions', 'clients', 'invoices', 'employees', 'payroll', 'closings'] as const
 
+function normalizeState(state: AccountingState): AccountingState {
+  return { ...state, fixedAssets: state.fixedAssets ?? [], budgets: state.budgets ?? [] }
+}
+
 export async function fetchSeed(): Promise<AccountingState | null> {
   try {
     const res = await fetch(SEED_URL, { cache: 'no-store' })
     if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return null
     const data = await res.json() as Partial<AccountingState>
     if (STATE_KEYS.some((key) => data[key] === undefined)) return null
-    return data as AccountingState
+    return normalizeState(data as AccountingState)
   } catch {
     return null
   }
@@ -43,6 +52,7 @@ function reducer(state: AccountingState, action: Action): AccountingState {
     case 'ADD_TRANSACTION': return { ...state, transactions: [action.payload, ...state.transactions] }
     case 'DELETE_TRANSACTION': return { ...state, transactions: state.transactions.filter((item) => item.id !== action.payload) }
     case 'UPDATE_TRANSACTION_STATUS': return { ...state, transactions: state.transactions.map((item) => item.id === action.payload.id ? { ...item, status: action.payload.status } : item) }
+    case 'UPDATE_TRANSACTION_DIMENSIONS': return { ...state, transactions: state.transactions.map((item) => item.id === action.payload.id ? { ...item, department: action.payload.department, project: action.payload.project } : item) }
     case 'ADD_CLIENT': return { ...state, clients: [...state.clients, action.payload] }
     case 'ADD_INVOICE': return { ...state, invoices: [action.payload, ...state.invoices] }
     case 'UPDATE_INVOICE_STATUS': return { ...state, invoices: state.invoices.map((item) => item.id === action.payload.id ? { ...item, status: action.payload.status } : item) }
@@ -50,8 +60,12 @@ function reducer(state: AccountingState, action: Action): AccountingState {
     case 'SET_PAYROLL': return { ...state, payroll: action.payload }
     case 'ADD_CLOSING': return { ...state, closings: [...state.closings.filter((item) => item.month !== action.payload.month), action.payload] }
     case 'REMOVE_CLOSING': return { ...state, closings: state.closings.filter((item) => item.month !== action.payload) }
+    case 'ADD_FIXED_ASSET': return { ...state, fixedAssets: [action.payload, ...state.fixedAssets] }
+    case 'DELETE_FIXED_ASSET': return { ...state, fixedAssets: state.fixedAssets.filter((item) => item.id !== action.payload) }
+    case 'ADD_BUDGET': return { ...state, budgets: [action.payload, ...state.budgets.filter((item) => item.id !== action.payload.id)] }
+    case 'DELETE_BUDGET': return { ...state, budgets: state.budgets.filter((item) => item.id !== action.payload) }
     case 'UPDATE_COMPANY': return { ...state, company: action.payload }
-    case 'IMPORT_STATE': return action.payload
+    case 'IMPORT_STATE': return normalizeState(action.payload)
     case 'RESET': return structuredClone(sampleState)
   }
 }
@@ -59,7 +73,7 @@ function reducer(state: AccountingState, action: Action): AccountingState {
 function initialState() {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
-    return saved ? JSON.parse(saved) as AccountingState : structuredClone(sampleState)
+    return saved ? normalizeState(JSON.parse(saved) as AccountingState) : structuredClone(sampleState)
   } catch {
     return structuredClone(sampleState)
   }

@@ -51,4 +51,11 @@ export const sampleState: AccountingState = {
   ],
   payroll: [],
   closings: [],
+  fixedAssets: [
+    { id: 'asset-1', name: '업무용 노트북', category: '비품', acquiredAt: '2026-03-01', cost: 2400000, residualValue: 0, usefulLife: 4, method: 'straight-line', department: '경영지원' },
+  ],
+  budgets: [
+    { id: 'budget-1', month: '2026-10', department: '전사', account: '매출', amount: 9000000 },
+    { id: 'budget-2', month: '2026-10', department: '전사', account: '경비', amount: 2500000 },
+  ],
 }

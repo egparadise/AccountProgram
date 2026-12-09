@@ -2,15 +2,16 @@ import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useMemo, u
 import {
   BadgeDollarSign, Banknote, BarChart3, Bell, BookOpenCheck, Building2, CalendarDays,
   CheckCircle2, ChevronDown, CircleDollarSign, CreditCard, Database, Download, FileSpreadsheet,
-  FileText, LayoutDashboard, Menu, Plus, ReceiptText, Search, Settings, ShieldCheck,
+  FileText, Landmark, LayoutDashboard, Menu, Plus, ReceiptText, Search, Settings, ShieldCheck,
   TrendingDown, TrendingUp, Trash2, UserRoundPlus, Users, WalletCards, X,
 } from 'lucide-react'
 import { accountLedger, calculateVat, cashbook, clientLedger, createJournal, dashboardTotals, isBalanced, journalRows, number, summarizeMonth, toCsv, trialBalance, won } from './lib/accounting'
 import { connectorSpecs, createIntegrationPackage, integrationReadiness } from './lib/integrations'
+import AdvancedAccounting from './AdvancedAccounting'
 import { fetchSeed, useStore } from './store'
 import type { AccountingState, Client, Employee, InvoiceStatus, PayrollRun, TaxInvoice, Transaction, TransactionType } from './types'
 
-type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'smarta' | 'source' | 'settings'
+type Page = 'dashboard' | 'transactions' | 'settlement' | 'invoices' | 'payroll' | 'clients' | 'reports' | 'advanced' | 'smarta' | 'source' | 'settings'
 
 const PAGE_TITLES: Record<Page, [string, string]> = {
   dashboard: ['경영 대시보드', '우리 회사의 재무 흐름을 한눈에 확인하세요.'],
@@ -20,6 +21,7 @@ const PAGE_TITLES: Record<Page, [string, string]> = {
   payroll: ['인사·급여', '직원정보와 월 급여 계산, 지급 상태를 관리합니다.'],
   clients: ['거래처 관리', '매출처와 매입처의 기본정보 및 미수·미지급금을 관리합니다.'],
   reports: ['재무 보고서', '손익, 부가세, 합계잔액시산표를 조회하고 CSV로 내보냅니다.'],
+  advanced: ['확장 회계', '고정자산·상세 재무제표·부서/프로젝트 원가·자금예산·부가세 부속서류를 관리합니다.'],
   smarta: ['SmartA 업무', '인증 화면과 공식 백업에서 확인한 더존 업무 구조를 정산ON 방식으로 사용합니다.'],
   source: ['회사 원본 데이터', '인비즈 경영관리에서 옮긴 전체 업무 데이터를 로컬에서 조회합니다.'],
   settings: ['회사·데이터 설정', '사업자 정보와 회계연도를 설정하고 로컬 데이터를 관리합니다.'],
@@ -162,7 +164,7 @@ function TransactionForm({ onClose }: { onClose: () => void }) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const transaction: Transaction = {
-      id: uid('tx'), date: String(data.get('date')), type, clientId: String(data.get('clientId') || ''), description: String(data.get('description')),
+      id: uid('tx'), date: String(data.get('date')), type, clientId: String(data.get('clientId') || ''), description: String(data.get('description')), department: String(data.get('department') || ''), project: String(data.get('project') || ''),
       supplyAmount: supply, vat, total: supply + vat, status: String(data.get('status')) as Transaction['status'], method: String(data.get('method')) as Transaction['method'], evidence: String(data.get('evidence')) as Transaction['evidence'], journal, createdAt: new Date().toISOString(),
     }
     if (!isBalanced(transaction.journal)) return window.alert('차변과 대변이 일치하지 않습니다.')
@@ -171,7 +173,7 @@ function TransactionForm({ onClose }: { onClose: () => void }) {
   }
   return <Modal title="거래 등록" onClose={onClose}><form onSubmit={submit} className="form-stack">
     <div className="type-picker">{(['sale', 'purchase', 'expense', 'deposit', 'withdrawal'] as TransactionType[]).map((item) => <button type="button" key={item} className={type === item ? 'active' : ''} onClick={() => setType(item)}>{transactionLabels[item]}</button>)}</div>
-    <div className="form-grid"><label>거래일<input name="date" type="date" defaultValue={today()} required /></label><label>거래처<select name="clientId"><option value="">자체 거래</option>{state.clients.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="span-2">적요<input name="description" placeholder="거래 내용을 입력하세요" required /></label><label>공급가액<input name="supply" type="number" min="0" value={supply || ''} onChange={(event) => setSupply(Number(event.target.value))} required /></label><label className="check-label"><input type="checkbox" checked={taxable} onChange={(event) => setTaxable(event.target.checked)} disabled={type === 'deposit' || type === 'withdrawal'} />과세 10%</label><label>결제수단<select name="method"><option value="bank">계좌이체</option><option value="card">카드</option><option value="cash">현금</option></select></label><label>처리상태<select name="status"><option value="paid">완료</option><option value="unpaid">미결</option><option value="partial">일부결제</option></select></label><label>증빙<select name="evidence"><option value="tax-invoice">세금계산서</option><option value="card-slip">카드전표</option><option value="cash-receipt">현금영수증</option><option value="none">미첨부</option></select></label></div>
+    <div className="form-grid"><label>거래일<input name="date" type="date" defaultValue={today()} required /></label><label>거래처<select name="clientId"><option value="">자체 거래</option>{state.clients.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label className="span-2">적요<input name="description" placeholder="거래 내용을 입력하세요" required /></label><label>부서<input name="department" list="department-options" placeholder="예: 경영지원" /><datalist id="department-options">{Array.from(new Set(state.employees.map((item) => item.department))).map((item) => <option key={item} value={item} />)}</datalist></label><label>프로젝트<input name="project" placeholder="예: 신제품 개발" /></label><label>공급가액<input name="supply" type="number" min="0" value={supply || ''} onChange={(event) => setSupply(Number(event.target.value))} required /></label><label className="check-label"><input type="checkbox" checked={taxable} onChange={(event) => setTaxable(event.target.checked)} disabled={type === 'deposit' || type === 'withdrawal'} />과세 10%</label><label>결제수단<select name="method"><option value="bank">계좌이체</option><option value="card">카드</option><option value="cash">현금</option></select></label><label>처리상태<select name="status"><option value="paid">완료</option><option value="unpaid">미결</option><option value="partial">일부결제</option></select></label><label>증빙<select name="evidence"><option value="tax-invoice">세금계산서</option><option value="card-slip">카드전표</option><option value="cash-receipt">현금영수증</option><option value="none">미첨부</option></select></label></div>
     <div className="calculation"><span>공급가액 <strong>{won.format(supply)}</strong></span><span>부가세 <strong>{won.format(vat)}</strong></span><span className="total">합계 <strong>{won.format(supply + vat)}</strong></span></div>
     <div className="journal-preview"><div><BookOpenCheck size={18} /><strong>자동 분개</strong><Badge tone={isBalanced(journal) ? 'green' : 'red'}>{isBalanced(journal) ? '차대변 일치' : '불일치'}</Badge></div>{journal.map((line, index) => <div className="journal-line" key={`${line.account}-${index}`}><span>{line.account}</span><span>차변 {won.format(line.debit)}</span><span>대변 {won.format(line.credit)}</span></div>)}</div>
     <div className="form-actions"><button type="button" className="secondary" onClick={onClose}>취소</button><button className="primary">저장 및 전표생성</button></div>
@@ -441,10 +443,10 @@ ${seed.company.name} · 거래 ${seed.transactions.length}건 · 거래처 ${see
 function App() {
   const { state } = useStore(); const [page, setPage] = useState<Page>('dashboard'); const [mobileOpen, setMobileOpen] = useState(false)
   const menu = useMemo(() => [
-    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['smarta', 'SmartA 업무', BookOpenCheck], ['source', '회사 원본 데이터', Database], ['settings', '설정', Settings],
+    ['dashboard', '홈', LayoutDashboard], ['transactions', '거래·전표', CreditCard], ['settlement', '월 정산', BookOpenCheck], ['invoices', '세금계산서', ReceiptText], ['payroll', '인사·급여', Users], ['clients', '거래처', Building2], ['reports', '보고서', BarChart3], ['advanced', '확장 회계', Landmark], ['smarta', 'SmartA 업무', BookOpenCheck], ['source', '회사 원본 데이터', Database], ['settings', '설정', Settings],
   ] as const, [])
   const [title, subtitle] = PAGE_TITLES[page]
-  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, smarta: <SmartAWorkspace />, source: <SourceData />, settings: <SettingsPage /> }
+  const content: Record<Page, ReactNode> = { dashboard: <Dashboard />, transactions: <Transactions />, settlement: <Settlement />, invoices: <Invoices />, payroll: <Payroll />, clients: <Clients />, reports: <Reports />, advanced: <AdvancedAccounting />, smarta: <SmartAWorkspace />, source: <SourceData />, settings: <SettingsPage /> }
   return <div className="app-shell">
     <aside className={mobileOpen ? 'sidebar open' : 'sidebar'}><div className="brand"><span className="brand-mark"><FileSpreadsheet /></span><div><strong>정산ON</strong><small>ACCOUNTING</small></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X /></button></div><div className="company-switch"><span>{state.company.name.slice(0, 1)}</span><div><strong>{state.company.name}</strong><small>{state.company.fiscalYear} 회계연도</small></div><ChevronDown size={16} /></div><nav>{menu.map(([id, label, Icon]) => <button key={id} className={page === id ? 'active' : ''} onClick={() => { setPage(id); setMobileOpen(false) }}><Icon /><span>{label}</span>{id === 'settlement' && state.closings.length > 0 && <i>{state.closings.length}</i>}</button>)}</nav><div className="sidebar-foot"><div className="secure"><ShieldCheck /><span><strong>오프라인 저장</strong><small>브라우저 암호화 영역</small></span></div><small>v1.0.0 · 독립 구현</small></div></aside>
     {mobileOpen && <div className="mobile-overlay" onClick={() => setMobileOpen(false)} />}

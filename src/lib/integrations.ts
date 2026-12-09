@@ -14,7 +14,7 @@ export function integrationReadiness(state: AccountingState) {
   const checks = [
     { label: '회사명과 사업자번호', pass: Boolean(state.company.name.trim() && state.company.businessNumber.trim()) },
     { label: '전체 전표 차대변 일치', pass: annual.every((item) => isBalanced(item.journal)) },
-    { label: '거래 증빙 분류 완료', pass: annual.every((item) => item.evidence !== 'none') },
+    { label: '거래 증빙 분류 완료', pass: annual.filter((item) => !item.journal.some((line) => line.account === '감가상각누계액')).every((item) => item.evidence !== 'none') },
     { label: '세금계산서 거래처 연결', pass: state.invoices.every((item) => Boolean(item.clientId)) },
     { label: '급여 사원 연결', pass: state.payroll.every((item) => state.employees.some((employee) => employee.id === item.employeeId)) },
   ]
@@ -35,5 +35,7 @@ export function createIntegrationPackage(state: AccountingState) {
     invoices: state.invoices.filter((item) => item.issueDate.startsWith(year)),
     employees: state.employees,
     payroll: state.payroll.filter((item) => item.month.startsWith(year)),
+    fixedAssets: state.fixedAssets,
+    budgets: state.budgets.filter((item) => item.month.startsWith(year)),
   }
 }
